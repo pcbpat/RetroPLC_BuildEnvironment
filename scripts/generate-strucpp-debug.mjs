@@ -1,14 +1,13 @@
-#!/usr/bin/env node
 // RetroPLC: compile ST sources and generate debug artifacts in one pass.
 // Adapted from RetroPLC_IDE/tools/generate-strucpp-debug.mjs.
 // Usage: node generate-strucpp-debug.mjs <output-dir> <source-dir> [--lib-dir <dir> ...] [--no-default-libs]
 import { createHash } from 'node:crypto';
 import { renameSync } from 'node:fs';
-import { readFile, lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { readFile, lstat, mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { resolve, join, basename, dirname, relative, sep, isAbsolute } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { pathToFileURL } from 'node:url';
 
-const strucppDir = fileURLToPath(new URL('./node_modules/strucpp/', import.meta.url));
 const usage = 'Usage: node generate-strucpp-debug.mjs <output-dir> <source-dir> [--lib-dir <dir> ...] [--no-default-libs]';
 
 async function main() {
@@ -24,7 +23,31 @@ async function main() {
     libraryDirs.push(resolve(options[++i]));
   }
 
-  const { compile, discoverSTFiles, discoverStlibs } = await import('strucpp/node');
+  const strucppHome = process.env.STRUCPP_HOME;
+  if (!strucppHome || !isAbsolute(strucppHome)) {
+    throw new Error('Set STRUCPP_HOME to the absolute path of the shared STruCpp npm installation.');
+  }
+  const manifest = join(strucppHome, 'package.json');
+  const packageDir = join(strucppHome, 'node_modules', 'strucpp');
+  let strucppDir;
+  let compiler;
+  try {
+    for (const file of [manifest, join(strucppHome, 'package-lock.json')]) {
+      if (!(await stat(file)).isFile()) throw new Error(`Expected a file at ${file}`);
+    }
+    const expectedDir = await realpath(packageDir);
+    const require = createRequire(manifest);
+    strucppDir = dirname(await realpath(require.resolve('strucpp/package.json')));
+    compiler = await realpath(require.resolve('strucpp/node'));
+    const entry = relative(expectedDir, compiler);
+    if (strucppDir !== expectedDir || !entry || entry === '..' ||
+        entry.startsWith(`..${sep}`) || isAbsolute(entry)) {
+      throw new Error('The compiler API must resolve inside the configured node_modules/strucpp package.');
+    }
+  } catch (error) {
+    throw new Error(`Invalid STruCpp installation at ${strucppHome}: ${error.message}`);
+  }
+  const { compile, discoverSTFiles, discoverStlibs } = await import(pathToFileURL(compiler).href);
   const sourceRoot = resolve(sourceDir);
   const sourcePaths = discoverSTFiles(sourceRoot)
     .filter(file => !relative(sourceRoot, file).toLowerCase().startsWith(`tests${sep}`));
@@ -80,7 +103,7 @@ async function main() {
   const out = resolve(outputDir);
   // The output directory is owned exclusively by this generator.
   // Refuse an output directory that contains the source tree or compiler.
-  for (const protectedPath of [sourceRoot, strucppDir, ...libraryDirs]) {
+  for (const protectedPath of [sourceRoot, strucppHome, packageDir, strucppDir, ...libraryDirs]) {
     const rel = relative(out, resolve(protectedPath));
     if (!rel || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel))) {
       throw new Error(`Output directory must not contain source, compiler or library files: ${out}`);

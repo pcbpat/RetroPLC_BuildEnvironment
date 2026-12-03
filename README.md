@@ -1,8 +1,6 @@
 # RetroPLC Build Environment
 
-A self-contained, Pixi-managed build environment for the RetroPLC project. It provisions the host tools, Zephyr workspace, ARM toolchain and STruCpp compiler required to compile IEC 61131-3 Structured Text into firmware for the Arduino Opta.
-
-The environment is intended for both standalone command-line development and integration with the RetroPLC IDE.
+RetroPLC BuildEnvironment compiles IEC 61131-3 Structured Text into firmware for the Arduino Opta. Pixi manages the firmware build tools, and West provisions the Zephyr workspace and ARM SDK. The backend uses an externally supplied Node.js executable and STruCpp installation for both standalone CLI use and OneWare.RetroPLC integration.
 
 ## Components
 
@@ -12,18 +10,17 @@ The environment is intended for both standalone command-line development and int
 | [West](https://docs.zephyrproject.org/latest/develop/west/index.html) | Zephyr workspace and repository management |
 | [Zephyr](https://www.zephyrproject.org/) | Embedded operating system and firmware build system |
 | Zephyr SDK | ARM cross-compilation toolchain |
-| [STruCpp](https://github.com/Autonomy-Logic/STruCpp) | Structured Text compiler and language server |
+| [STruCpp](https://github.com/Autonomy-Logic/STruCpp) | Externally provisioned Structured Text compiler |
 | [RetroPLC Runtime](https://github.com/pcbpat/RetroPLC_Runtime) | PLC execution environment and device firmware |
-| [RetroPLC IDE](https://github.com/pcbpat/RetroPLC_IDE) | PLC project development environment |
 
 ## Prerequisites
 
 - Linux x86-64 (`linux-64` is the currently configured Pixi platform).
 - Git and [Pixi](https://pixi.sh/latest/installation/) available on the host.
-- Internet access for the initial setup, including GitHub, conda-forge and npm downloads.
+- Internet access for the initial setup, including GitHub and conda-forge downloads.
 - Sufficient disk space for Zephyr, its modules, the SDK and build artifacts.
 
-Python, Node.js, West, CMake, Ninja and the other host build dependencies are installed by Pixi. A separate system-wide Zephyr installation is not required.
+Pixi installs Python, West, CMake, Ninja and the other firmware build dependencies. Supply a working Node.js executable and a shared npm installation of STruCpp v0.8.1 to transpile PLC projects.
 
 ## Getting started
 
@@ -33,16 +30,44 @@ cd RetroPLC_BuildEnvironment
 pixi run setup
 ```
 
-The setup task provisions the West workspace, downloads the Runtime and its Zephyr dependencies, installs the ARM Zephyr SDK and installs STruCpp using `npm ci`.
+The setup task provisions the West workspace, downloads the Runtime and its Zephyr dependencies, and installs the ARM Zephyr SDK.
 
 Verify the installation:
 
 ```bash
 pixi run verify-workspace
 pixi run sdk-verify
-pixi run verify-strucpp
 pixi run west list
 ```
+
+## External compiler configuration
+
+Install the shared npm dependencies in the directory containing the STruCpp
+`package.json` and `package-lock.json` by running `npm ci` there. For standalone
+use, export both absolute paths before invoking the PLC build commands.
+
+```bash
+export NODE_EXECUTABLE="/path/to/Node Tools/bin/node"
+export STRUCPP_HOME="/path/to/Shared STruCpp"
+```
+
+`NODE_EXECUTABLE` names the executable file. `STRUCPP_HOME` names the installation
+root containing both npm manifests and `node_modules/strucpp/`. Quoted paths can
+contain spaces.
+
+## OneWare.RetroPLC integration
+
+The extension can include BuildEnvironment as a Git submodule. Provision Node.js
+through OneWare Studio's `NodeJS` NativeTool package and install the locked npm
+dependencies in the extension's `STruCpp/` directory. Pass the selected Node.js
+executable and shared installation root as `NODE_EXECUTABLE` and `STRUCPP_HOME`
+in the environment of the Pixi process. Run the same Pixi tasks from the
+submodule that are used for standalone CLI builds.
+
+The extension owns `LanguageServer/language-server.mjs` and its lifecycle. The
+migrated launcher uses a bare STruCpp import. When launching it from the sibling
+`LanguageServer/` directory, the extension needs to resolve that import against
+the shared `STruCpp/` installation.
 
 ## Build a PLC project
 
@@ -55,7 +80,9 @@ MyPLCProject/
     └── Configuration1.st
 ```
 
-Build the project using its absolute path:
+Build the project using its absolute path. Use a project path without spaces
+for firmware builds because the current Zephyr toolchain splits paths containing
+spaces when passing generated headers to the compiler.
 
 ```bash
 pixi run west plc-build /path/to/MyPLCProject
@@ -69,12 +96,13 @@ MyPLCProject/
 └── Build/
     ├── Generated/
     │   ├── ...                  # Generated C++ and header files
+    │   ├── generated.hpp
     │   ├── generated_debug.cpp
     │   └── debug_map.json
     └── Zephyr/                  # Zephyr sysbuild output
 ```
 
-The current target is `arduino_opta/stm32h747xx/m7`. The signed application image is normally located at:
+The supported target is `arduino_opta/stm32h747xx/m7`. The signed application image is normally located at:
 
 ```text
 Build/Zephyr/app/zephyr/zephyr.signed.bin
@@ -100,7 +128,7 @@ Run commands from the BuildEnvironment repository root.
 
 | Command | Description |
 | --- | --- |
-| `pixi run setup` | Provision the complete build environment |
+| `pixi run setup` | Provision the West workspace and Zephyr SDK |
 | `pixi run init-workspace` | Initialize local West configuration |
 | `pixi run setup-workspace` | Initialize and update West-managed repositories |
 | `pixi run update-modules` | Update repositories according to the manifest |
@@ -110,35 +138,38 @@ Run commands from the BuildEnvironment repository root.
 | `pixi run sdk-install` | Install the local ARM Zephyr SDK |
 | `pixi run sdk-verify` | Verify SDK version and compiler location |
 | `pixi run sdk-list` | List SDK installations detected by West |
-| `pixi run setup-strucpp` | Install STruCpp and its npm dependencies |
-| `pixi run verify-strucpp` | Install/check the STruCpp compiler version |
-| `pixi run strucpp --help` | Access the STruCpp CLI |
-| `pixi run strucpp-lsp` | Start the STruCpp language-server adapter over stdio |
 | `pixi run west --help` | Access West and registered extensions |
 | `pixi run west plc-transpile <project>` | Generate C++ and debug metadata |
 | `pixi run west plc-build <project>` | Transpile and build PLC firmware |
+| `pixi run west plc-rebuild <project>` | Transpile and perform a pristine firmware build |
+| `pixi run west plc-clean <project>` | Clean generated PLC build artifacts |
+| `pixi run west plc-upload <project> --serial <port>` | Upload firmware over SMP |
+| `pixi run west plc-verify <project> --serial <port>` | Compare the active firmware with the local image |
+| `pixi run west plc-debug <project> --serial <port>` | Read online variables over SMP |
 | `pixi run build-runtime` | Build the standalone Runtime |
 
 ## Repository structure
 
 ```text
 RetroPLC_BuildEnvironment/
+├── .gitattributes
+├── .gitignore
+├── README.md
 ├── pixi.toml                    # Host dependencies and tasks
 ├── pixi.lock                    # Locked host dependencies
 ├── scripts/
 │   ├── environment.py           # Paths and subprocess isolation
-│   └── workspace.py             # Workspace and SDK provisioning
+│   ├── workspace.py             # Workspace and SDK provisioning
+│   └── generate-strucpp-debug.mjs
 ├── west_manifest/
 │   ├── west.yml                 # Parent West manifest
 │   ├── west-commands.yml        # Custom West command declarations
+│   ├── west_libs.zip
 │   └── west_commands/
-│       ├── plc_transpile.py
-│       └── plc_build.py
-├── strucpp/
-│   ├── package.json
-│   ├── package-lock.json
-│   ├── generate-strucpp-debug.mjs
-│   └── language-server.mjs
+│       ├── plc_build.py
+│       ├── plc_clean.py
+│       ├── plc_device.py
+│       └── plc_transpile.py
 ├── .west/                       # Generated workspace configuration
 ├── .pixi/                       # Pixi-managed host tools
 ├── .home/                       # Private subprocess configuration
@@ -152,7 +183,7 @@ RetroPLC_BuildEnvironment/
 └── build/                      # Runtime-only build output
 ```
 
-Generated directories and installed dependencies are excluded from version control. Both dependency lockfiles are kept in Git.
+Generated directories and installed dependencies are excluded from version control.
 
 ## Workspace management
 
@@ -167,7 +198,7 @@ The current layout places `.west/` alongside the Git repository. This is a nonst
 ## Dependency updates and reproducibility
 
 - `pixi.lock` locks the host environment.
-- `strucpp/package-lock.json` locks the compiler package and npm dependencies.
+- The extension’s `STruCpp/package-lock.json` locks STruCpp v0.8.1 and its npm dependencies. Standalone installations should use the same manifests.
 - The Runtime manifest controls Zephyr and its imported module revisions.
 - The parent manifest currently tracks the Runtime's `main` branch. Pin it to a commit or release tag for reproducible firmware builds.
 
@@ -194,8 +225,6 @@ Choose another backup name if `workspace.backup` already exists.
 
 **External SDK detected:** SDK provisioning deliberately rejects a detected SDK outside the configured local SDK directory. Review the detected SDK registration before retrying; do not remove an unrelated SDK indiscriminately.
 
-**Missing custom West commands:** Check that `west_manifest/west-commands.yml` and both Python extension files are present, then run `pixi run setup-workspace` and `pixi run west --help`.
+**Missing custom West commands:** Check that `west_manifest/west-commands.yml` and its referenced Python extension files are present, then run `pixi run setup-workspace` and `pixi run west --help`.
 
-## Project status
-
-RetroPLC is under active development. The current build environment targets Linux x86-64 and the Arduino Opta M7 core. Other host platforms and targets require additional configuration and validation. Firmware deployment and live device debugging are outside the scope of this build environment's current provisioning commands.
+PLC commands emit NDJSON events on stdout. Build output and diagnostics go to stderr. Use the process exit code and terminal event to determine success or failure.

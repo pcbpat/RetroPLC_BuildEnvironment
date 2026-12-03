@@ -8,7 +8,6 @@
 # Downloaded dependencies and toolchains
 /workspace/
 /sdk/
-/strucpp/node_modules/
 
 # Package and compiler caches
 /cache/
@@ -33,10 +32,6 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .venv/
-
-# Node.js
-npm-debug.log*
-node_modules/
 
 # IDE configuration
 .idea/
